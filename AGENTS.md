@@ -2,7 +2,7 @@
 
 - Keep changes focused on this repository. Read nearby code and tests first.
 - Keep the library independent of NTCharts, ntpicture, and booba. Examples use
-  their own module; the browser Bubble Tea fork belongs only in `wasm.work`.
+  their own module and upstream Bubble Tea for native and browser builds.
 - Keep Surface small and Model independent of cell storage. Share storage
   internally; keep rune and grapheme mutation rules explicit. Document API and
   behavior changes in `CHANGELOG.md` and `API.md`.

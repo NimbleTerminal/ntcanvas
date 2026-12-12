@@ -5,6 +5,7 @@
 /.task/
 /web/demos/
 /web/booba/
+# Compatibility alias still written by booba-assets.
 /web/ghostty-web/
 /web/ntwebterm/
 /web/wasm_exec.js

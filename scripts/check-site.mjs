@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, access } from 'node:fs/promises';
 for (const file of [
   'index.html', 'site.css', 'site.js', 'wasm_exec.js', 'booba/booba.js',
-  'ntwebterm/ntwebterm.js', 'ntwebterm/ghostty-vt.wasm',
+  'ntwebterm/ntwebterm.js', 'ntwebterm/ghostty-vt.wasm', 'ntwebterm/THIRD-PARTY-NOTICES.txt',
   'LICENSE', 'NOTICE.md', 'THIRD_PARTY_NOTICES.md',
 ]) await access(`web/${file}`);
 for (const demo of ['logo', 'grids', 'lines', 'viewports']) {

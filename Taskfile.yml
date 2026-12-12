@@ -4,8 +4,8 @@ env:
   GOWORK: 'off'
 
 vars:
-  GOVULNCHECK_VERSION: v1.9.0
-  GOLANGCI_LINT_VERSION: v2.15.0
+  GOVULNCHECK_VERSION: v1.11.0
+  GOLANGCI_LINT_VERSION: v2.16.0
 
 tasks:
   default:
@@ -23,11 +23,11 @@ tasks:
         files="$(gofmt -l .)"
         if [ -n "$files" ]; then printf '%s\n' "$files"; exit 1; fi
   go-tidy:
-    desc: Update native module metadata
+    desc: Update module metadata
     cmds: ['go mod tidy', 'go -C examples mod tidy']
   go-tidy-check:
     aliases: [tidy-check]
-    desc: Check native module metadata without changing files
+    desc: Check module metadata without changing files
     cmds: ['go mod tidy -diff', 'go -C examples mod tidy -diff']
   go-verify:
     desc: Verify downloaded module contents
@@ -106,7 +106,6 @@ tasks:
   build-wasm:
     desc: Build all browser demos
     env:
-      GOWORK: '{{.ROOT_DIR}}/wasm.work'
       GOOS: js
       GOARCH: wasm
       CGO_ENABLED: '0'
@@ -148,7 +147,6 @@ tasks:
   test-screen-wasm:
     internal: true
     env:
-      GOWORK: '{{.ROOT_DIR}}/wasm.work'
       GOOS: js
       GOARCH: wasm
       CGO_ENABLED: '0'
@@ -165,12 +163,12 @@ tasks:
     aliases: [wasm-test]
     desc: Run canvas and example tests under Node WASM
     env:
-      GOWORK: '{{.ROOT_DIR}}/wasm.work'
       GOOS: js
       GOARCH: wasm
       CGO_ENABLED: '0'
     cmds:
-      - 'go test -mod=readonly -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./... ./examples/...'
+      - 'go test -mod=readonly -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./...'
+      - 'go -C examples test -mod=readonly -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./...'
   vulncheck-install:
     internal: true
     run: once
@@ -185,15 +183,16 @@ tasks:
         dir: examples
       - task: vulncheck-wasm
   vulncheck-wasm:
-    desc: Scan dependencies with the browser fork (requires network)
+    desc: Scan WASM dependencies (requires network)
     env:
-      GOWORK: '{{.ROOT_DIR}}/wasm.work'
       GOOS: js
       GOARCH: wasm
       CGO_ENABLED: '0'
     cmds:
       - task: vulncheck-install
-      - '"{{.ROOT_DIR}}/.task/bin/govulncheck" ./... ./examples/...'
+      - '"{{.ROOT_DIR}}/.task/bin/govulncheck" ./...'
+      - cmd: '"{{.ROOT_DIR}}/.task/bin/govulncheck" ./...'
+        dir: examples
   ci:
     desc: Full portable CI gate; no sibling repositories required
     cmds:

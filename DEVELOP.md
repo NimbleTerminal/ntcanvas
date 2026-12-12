@@ -1,24 +1,24 @@
 # Development
 
-Use Go 1.27.3, [Go Task](https://taskfile.dev), Node 26, and a C compiler for
+Use Go 1.27.5, [Go Task](https://taskfile.dev), Node 26, and a C compiler for
 race tests. Python 3 is needed to serve the demo.
 Vulnerability scans and first-time tool installation require network access.
 The Taskfile installs pinned golangci-lint into the ignored `.task/bin` directory.
 
 Go 1.26.8 is the supported minimum. CI tests native and WASM builds with both
-1.26.8 and 1.27.3, with automatic toolchain upgrades disabled; the full tooling
-and site checks run on 1.27.3.
+1.26.8 and 1.27.5, with automatic toolchain upgrades disabled; the full tooling
+and site checks run on 1.27.5.
 
 Node 26 is an intentional choice for the browser/WASM development tools: this
 project tests against the current Node release line rather than waiting for LTS.
-The local CI suite has been validated with Node 26.12.1. Node is not a dependency
+The local CI suite has been validated with Node 26.15.0. Node is not a dependency
 of native library users.
 
 ## Commands
 
 ```sh
 task test             # native library and example tests
-task test-wasm        # browser-workspace tests under Node
+task test-wasm        # library and example WASM tests under Node
 task vet              # Go vet
 task lint             # pinned golangci-lint, library and examples
 task ci               # full check before submitting code changes
@@ -60,9 +60,8 @@ the README uses the shared-viewports scene, which avoids that font limitation.
 
 ## Reference tests
 
-Keep native Bubble Tea in `go.mod` and the browser fork in `wasm.work`.
-The root module pins upstream extraction dependencies; examples and WASM may
-select newer versions. Test both graphs when changing dependencies.
+Native and browser builds use upstream Bubble Tea. Test both the root and
+examples modules on both targets when changing dependencies.
 
 Native and WASM tests compare against checked-in upstream output. Follow the
 [fixture instructions](testdata/upstream/README.md) to regenerate it; CI never does.

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-12
+
+- Update Go dependencies, including Bubble Tea v2.3.0 and booba v0.14.0.
+  Browser demos now use upstream Bubble Tea without a separate Go workspace.
+- Update development and CI to Go 1.27.5, validate with Node 26.15.0, refresh
+  pinned lint and vulnerability tools, and generate browser runtime notices from
+  the pinned booba module.
+
 ## 0.2.0 — 2026-11-17
 
 - Update Lip Gloss to v2.1.1, bubblezone to v2.0.1, and the examples and
