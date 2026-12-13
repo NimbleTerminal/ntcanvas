@@ -1,10 +1,14 @@
 package ntcanvasgrid
 
 import (
+	"bytes"
 	"image"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
+	"unsafe"
+	"weak"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -171,4 +175,53 @@ func TestIndependentClustersDoNotMergeOnRender(t *testing.T) {
 		}
 		assertClusters(t, g)
 	}
+}
+
+//go:noinline
+func writeSubstringsFromLargeString(g *GraphemeGrid) weak.Pointer[byte] {
+	chunk := "A─界e\u0301👩‍💻"
+	buf := bytes.Repeat([]byte(chunk), (1<<20)/len(chunk)+1)
+	large := string(buf)
+	wp := weak.Make(unsafe.StringData(large))
+
+	style := CellStyle{Foreground: IndexedColor(2)}
+	// Substrings sliced directly out of large:
+	// "A" (0:1), "─" (1:4), "界" (4:7), "e\u0301" (7:10), "👩‍💻" (10:21).
+	if !g.SetGrapheme(Point{X: 0, Y: 0}, large[0:1], style) ||
+		!g.SetGrapheme(Point{X: 1, Y: 0}, large[1:4], style) ||
+		!g.SetGrapheme(Point{X: 2, Y: 0}, large[4:7], style) ||
+		!g.SetGrapheme(Point{X: 4, Y: 0}, large[7:10], style) ||
+		!g.SetGrapheme(Point{X: 5, Y: 0}, large[10:21], style) {
+		panic("SetGrapheme rejected valid substring cluster")
+	}
+	if !g.FillRect(image.Rect(0, 1, 4, 2), large[7:10], style) {
+		panic("FillRect rejected valid substring cluster")
+	}
+	if !g.SetTextWithStyle(Point{X: 0, Y: 2}, large[:len(chunk)*2], style) {
+		panic("SetTextWithStyle rejected valid row")
+	}
+	return wp
+}
+
+func TestGraphemeGridDoesNotPinSourceString(t *testing.T) {
+	g := NewGraphemeGrid(16, 3)
+	wp := writeSubstringsFromLargeString(g)
+	for range 5 {
+		runtime.GC()
+		if wp.Value() == nil {
+			break
+		}
+	}
+	if wp.Value() != nil {
+		t.Fatal("grid retained backing array of large source string")
+	}
+	if g.Cell(Point{X: 0, Y: 0}).Text != "A" ||
+		g.Cell(Point{X: 1, Y: 0}).Text != "─" ||
+		g.Cell(Point{X: 2, Y: 0}).Text != "界" ||
+		g.Cell(Point{X: 4, Y: 0}).Text != "e\u0301" ||
+		g.Cell(Point{X: 5, Y: 0}).Text != "👩‍💻" {
+		t.Fatal("unexpected cell contents after GC")
+	}
+	assertClusters(t, g)
+	runtime.KeepAlive(g)
 }
