@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.3.1 — 2026-12-13
+
 - Eliminate steady-state per-cell allocations when writing to `GraphemeGrid`
   without pinning caller backing strings. Printable ASCII, Latin-1 supplement,
   `U+FFFD`, and `U+2500..U+28FF` (box drawing, block elements, geometric shapes,
