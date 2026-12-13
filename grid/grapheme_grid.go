@@ -13,12 +13,64 @@ import (
 // are replaced wholesale with one U+FFFD cell, not split into multiple clusters.
 const MaxGraphemeRunes = 16
 
+const (
+	asciiClusters      = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+	replacementCluster = "\ufffd"
+
+	staticLatin1Lo = 0x00a0
+	staticLatin1Hi = 0x00ff
+
+	// U+2500..U+28FF covers Box Drawing, Block Elements, Geometric Shapes,
+	// Miscellaneous Symbols, Dingbats, Supplemental Arrows-A, and Braille Patterns.
+	// Every rune in this range has a fixed 3-byte UTF-8 encoding starting with 0xE2.
+	staticGlyphLo = 0x2500
+	staticGlyphHi = 0x28ff
+
+	// maxInternedClusters bounds per-grid interned strings outside the static tables.
+	// When full, the map is cleared in place so bucket memory is reused without
+	// unbounded growth on streaming inputs.
+	maxInternedClusters = 4096
+)
+
+var (
+	staticLatin1      string
+	staticGlyphs      string
+	staticGlyphWidths [staticGlyphHi - staticGlyphLo + 1]uint8
+)
+
+func init() {
+	latin := make([]byte, (staticLatin1Hi-staticLatin1Lo+1)*2)
+	for r := rune(staticLatin1Lo); r <= staticLatin1Hi; r++ {
+		i := int(r-staticLatin1Lo) * 2
+		utf8.EncodeRune(latin[i:i+2], r)
+	}
+	staticLatin1 = string(latin)
+
+	glyphs := make([]byte, (staticGlyphHi-staticGlyphLo+1)*3)
+	for r := rune(staticGlyphLo); r <= staticGlyphHi; r++ {
+		idx := int(r - staticGlyphLo)
+		i := idx * 3
+		utf8.EncodeRune(glyphs[i:i+3], r)
+	}
+	staticGlyphs = string(glyphs)
+	for r := rune(staticGlyphLo); r <= staticGlyphHi; r++ {
+		if cellstore.PlainRune(r) != r {
+			continue
+		}
+		idx := int(r - staticGlyphLo)
+		s := staticGlyphs[idx*3 : idx*3+3]
+		if c, w := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth); len(c) == 3 && w >= 1 && w <= 2 {
+			staticGlyphWidths[idx] = uint8(w)
+		}
+	}
+}
+
 func boundedGrapheme(text string, width int) (string, int) {
 	count := 0
 	for range text {
 		count++
 		if count > MaxGraphemeRunes {
-			return string(utf8.RuneError), 1
+			return replacementCluster, 1
 		}
 	}
 	return text, width
@@ -43,7 +95,8 @@ type GraphemeCell struct {
 // Mutations never leave orphan continuations. Do not copy grid values or mutate
 // from multiple goroutines. Stored cluster strings are owned by this grid.
 type GraphemeGrid struct {
-	cells cellstore.Storage[GraphemeCell]
+	cells  cellstore.Storage[GraphemeCell]
+	intern map[string]string
 	// Style is the default style for future writes, not existing cells.
 	Style CellStyle
 }
@@ -106,7 +159,19 @@ func (g *GraphemeGrid) Cell(p Point) GraphemeCell {
 	return c
 }
 
+func isPrintableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
 func graphemeText(s string) string {
+	if isPrintableASCII(s) {
+		return s
+	}
 	// Keep joiners for grapheme shaping, while neutralizing other format/control
 	// runes. Unlike rune-grid sanitation, this preserves joined emoji sequences.
 	return strings.Map(func(r rune) rune {
@@ -116,6 +181,84 @@ func graphemeText(s string) string {
 		return cellstore.PlainRune(r)
 	}, s)
 }
+
+func staticCluster(s string) (string, bool) {
+	switch len(s) {
+	case 0:
+		return "", true
+	case 1:
+		b := s[0]
+		if b >= ' ' && b <= '~' {
+			return asciiClusters[b-' ' : b-' '+1], true
+		}
+	case 2:
+		if r, n := utf8.DecodeRuneInString(s); n == 2 && r >= staticLatin1Lo && r <= staticLatin1Hi {
+			i := int(r-staticLatin1Lo) * 2
+			return staticLatin1[i : i+2], true
+		}
+	case 3:
+		if s == replacementCluster {
+			return replacementCluster, true
+		}
+		if s[0] == 0xe2 {
+			if r, n := utf8.DecodeRuneInString(s); n == 3 && r >= staticGlyphLo && r <= staticGlyphHi {
+				i := int(r-staticGlyphLo) * 3
+				return staticGlyphs[i : i+3], true
+			}
+		}
+	}
+	return "", false
+}
+
+func (g *GraphemeGrid) ownCluster(s string) string {
+	if owned, ok := staticCluster(s); ok {
+		return owned
+	}
+	if owned, ok := g.intern[s]; ok {
+		return owned
+	}
+	if g.intern == nil {
+		g.intern = make(map[string]string, 64)
+	} else if len(g.intern) >= maxInternedClusters {
+		clear(g.intern)
+	}
+	owned := strings.Clone(s)
+	g.intern[owned] = owned
+	return owned
+}
+
+func singleCluster(text string) (cluster string, width int, owned, ok bool) {
+	switch len(text) {
+	case 0:
+		return "", 0, false, false
+	case 1:
+		b := text[0]
+		if b >= ' ' && b <= '~' {
+			return asciiClusters[b-' ' : b-' '+1], 1, true, true
+		}
+		return replacementCluster, 1, true, true
+	case 3:
+		if text[0] == 0xe2 {
+			if r, n := utf8.DecodeRuneInString(text); n == 3 && r >= staticGlyphLo && r <= staticGlyphHi {
+				idx := int(r - staticGlyphLo)
+				if w := int(staticGlyphWidths[idx]); w != 0 {
+					return staticGlyphs[idx*3 : idx*3+3], w, true, true
+				}
+			}
+		}
+	}
+	text = graphemeText(text)
+	cluster, width = ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+	if len(cluster) != len(text) {
+		return "", 0, false, false
+	}
+	cluster, width = boundedGrapheme(cluster, width)
+	if width < 1 || width > 2 {
+		return "", 0, false, false
+	}
+	return cluster, width, false, true
+}
+
 func (g *GraphemeGrid) erase(p Point) {
 	if !p.In(g.cells.Area) {
 		return
@@ -130,30 +273,39 @@ func (g *GraphemeGrid) erase(p Point) {
 		row[i] = GraphemeCell{}
 	}
 }
-func (g *GraphemeGrid) put(p Point, text string, width int, style CellStyle) bool {
+
+func (g *GraphemeGrid) putOwned(p Point, owned string, width int, style CellStyle) bool {
 	if !p.In(g.cells.Area) || width < 1 || width > 2 || width > g.cells.Area.Dx()-p.X {
 		return false
 	}
 	for x := p.X; x < p.X+width; x++ {
 		g.erase(Point{X: x, Y: p.Y})
 	}
-	g.cells.Content[p.Y][p.X] = GraphemeCell{Text: strings.Clone(text), Style: style, Width: width}
+	g.cells.Content[p.Y][p.X] = GraphemeCell{Text: owned, Style: style, Width: width}
 	if width == 2 {
 		g.cells.Content[p.Y][p.X+1] = GraphemeCell{Style: style, Continuation: true}
 	}
 	return true
 }
 
+func (g *GraphemeGrid) put(p Point, text string, width int, style CellStyle) bool {
+	if !p.In(g.cells.Area) || width < 1 || width > 2 || width > g.cells.Area.Dx()-p.X {
+		return false
+	}
+	return g.putOwned(p, g.ownCluster(text), width, style)
+}
+
 // SetGrapheme writes exactly one sanitized, positive-width cluster. Invalid,
 // multiple, zero-width or partially clipped clusters leave the grid unchanged.
 // A cluster over MaxGraphemeRunes becomes a width-1 replacement character.
 func (g *GraphemeGrid) SetGrapheme(p Point, text string, style CellStyle) bool {
-	text = graphemeText(text)
-	cluster, width := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
-	if len(cluster) != len(text) {
+	cluster, width, owned, ok := singleCluster(text)
+	if !ok {
 		return false
 	}
-	cluster, width = boundedGrapheme(cluster, width)
+	if owned {
+		return g.putOwned(p, cluster, width, style)
+	}
 	return g.put(p, cluster, width, style)
 }
 
@@ -178,6 +330,12 @@ func (g *GraphemeGrid) SetTextWithStyle(p Point, text string, style CellStyle) b
 	for len(text) > 0 {
 		if p.X >= g.cells.Area.Dx() {
 			break
+		}
+		if b := text[0]; b >= ' ' && b <= '~' && (len(text) == 1 || (text[1] >= ' ' && text[1] <= '~')) {
+			text = text[1:]
+			g.putOwned(p, asciiClusters[b-' ':b-' '+1], 1, style)
+			p.X++
+			continue
 		}
 		cluster, width := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
 		if len(cluster) == 0 {
@@ -251,7 +409,7 @@ func (g *GraphemeGrid) CopyRect(dst Point, src *GraphemeGrid, r image.Rectangle)
 				g.cells.Content[p.Y][p.X] = GraphemeCell{Style: c.Style}
 				continue
 			}
-			g.put(p, c.Text, c.Width, c.Style)
+			g.putOwned(p, c.Text, c.Width, c.Style)
 		}
 	}
 }
@@ -303,20 +461,30 @@ func (g *GraphemeGrid) Render(r image.Rectangle) string {
 // clusters without changing the grid. As with ClearRect, boundary halves of old
 // clusters outside r are cleared to preserve integrity.
 func (g *GraphemeGrid) FillRect(r image.Rectangle, text string, style CellStyle) bool {
-	text = graphemeText(text)
-	cluster, width := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
-	if len(cluster) != len(text) {
-		return false
-	}
-	cluster, width = boundedGrapheme(cluster, width)
-	if width < 1 || width > 2 {
+	cluster, width, owned, ok := singleCluster(text)
+	if !ok {
 		return false
 	}
 	r = r.Intersect(g.cells.Area)
+	if r.Empty() {
+		return true
+	}
 	g.ClearRect(r)
+	if width > r.Dx() {
+		return true
+	}
+	if !owned {
+		cluster = g.ownCluster(cluster)
+	}
+	lead := GraphemeCell{Text: cluster, Style: style, Width: width}
+	cont := GraphemeCell{Style: style, Continuation: true}
 	for y := r.Min.Y; y < r.Max.Y; y++ {
+		row := g.cells.Content[y]
 		for x := r.Min.X; width <= r.Max.X-x; x += width {
-			g.put(Point{X: x, Y: y}, cluster, width, style)
+			row[x] = lead
+			if width == 2 {
+				row[x+1] = cont
+			}
 		}
 	}
 	return true

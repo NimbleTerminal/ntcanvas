@@ -225,3 +225,192 @@ func TestGraphemeGridDoesNotPinSourceString(t *testing.T) {
 	assertClusters(t, g)
 	runtime.KeepAlive(g)
 }
+
+func TestGraphemeGridWriteAllocsSteadyState(t *testing.T) {
+	if raceEnabled {
+		t.Skip("skipping allocation counts under race detector")
+	}
+
+	style := CellStyle{Foreground: IndexedColor(3), Background: IndexedColor(0)}
+	bgStyle := CellStyle{Background: IndexedColor(0)}
+	boxRunes := [...]string{"┌", "─", "┐", "│", "┼", "└", "┴", "┘", "█", "●", "✅", "⣿"}
+	rowASCII := strings.Repeat("abcdefgh", 10)
+	rowMixed := strings.Repeat("A─界e\u0301👩‍💻", 8)
+	lines := []string{rowASCII, rowMixed, "plain line", "┌──────┐"}
+	oversized := "a" + strings.Repeat("\u0301", MaxGraphemeRunes)
+
+	t.Run("SetGrapheme/ASCII", func(t *testing.T) {
+		g := NewGraphemeGrid(16, 4)
+		n := testing.AllocsPerRun(20, func() {
+			for y := range 4 {
+				for x := range 16 {
+					if !g.SetGrapheme(Point{X: x, Y: y}, "x", style) {
+						t.Fatal("SetGrapheme ASCII failed")
+					}
+				}
+			}
+		})
+		if n != 0 {
+			t.Fatalf("SetGrapheme ASCII allocated %g times per run, want 0", n)
+		}
+		assertClusters(t, g)
+	})
+
+	t.Run("SetGrapheme/StaticGlyphs", func(t *testing.T) {
+		g := NewGraphemeGrid(16, 4)
+		n := testing.AllocsPerRun(20, func() {
+			g.Clear()
+			for y := range 4 {
+				for x := 0; x < 14; x += 2 {
+					if !g.SetGrapheme(Point{X: x, Y: y}, boxRunes[(x+y)%len(boxRunes)], style) {
+						t.Fatal("SetGrapheme static glyph failed")
+					}
+				}
+			}
+			if !g.SetGrapheme(Point{X: 14, Y: 0}, "·", style) ||
+				!g.SetGrapheme(Point{X: 15, Y: 0}, "\n", style) ||
+				!g.SetGrapheme(Point{X: 14, Y: 1}, oversized, style) {
+				t.Fatal("SetGrapheme Latin-1/control/oversized failed")
+			}
+		})
+		if n != 0 {
+			t.Fatalf("SetGrapheme static glyphs allocated %g times per run, want 0", n)
+		}
+		if g.Cell(Point{X: 15, Y: 0}).Text != "\ufffd" || g.Cell(Point{X: 14, Y: 1}).Text != "\ufffd" {
+			t.Fatal("control or oversized cluster was not sanitized to U+FFFD")
+		}
+		assertClusters(t, g)
+	})
+
+	t.Run("SetGrapheme/WideAndMultiRune", func(t *testing.T) {
+		g := NewGraphemeGrid(16, 4)
+		clusters := [...]string{"界", "語", "e\u0301", "👩‍💻", "🇺🇸", "←"}
+		n := testing.AllocsPerRun(20, func() {
+			g.FillRect(g.Bounds(), " ", bgStyle)
+			x := 0
+			for _, c := range clusters {
+				if !g.SetGrapheme(Point{X: x, Y: 1}, c, style) {
+					t.Fatalf("SetGrapheme(%q) failed at x=%d", c, x)
+				}
+				x += g.Cell(Point{X: x, Y: 1}).Width
+			}
+		})
+		if n != 0 {
+			t.Fatalf("SetGrapheme wide/multi-rune allocated %g times per run, want 0", n)
+		}
+		assertClusters(t, g)
+	})
+
+	t.Run("FillRect", func(t *testing.T) {
+		g := NewGraphemeGrid(40, 12)
+		rect := image.Rect(2, 1, 38, 11)
+		for _, fill := range []string{" ", "─", "界", "e\u0301"} {
+			n := testing.AllocsPerRun(20, func() {
+				if !g.FillRect(rect, fill, bgStyle) {
+					t.Fatalf("FillRect(%q) failed", fill)
+				}
+			})
+			if n != 0 {
+				t.Fatalf("FillRect(%q) allocated %g times per run, want 0", fill, n)
+			}
+			assertClusters(t, g)
+		}
+	})
+
+	t.Run("SetTextAndSetLines", func(t *testing.T) {
+		g := NewGraphemeGrid(80, 6)
+		n := testing.AllocsPerRun(20, func() {
+			g.Clear()
+			if !g.SetTextWithStyle(Point{Y: 0}, rowASCII, style) ||
+				!g.SetText(Point{Y: 1}, rowMixed) {
+				t.Fatal("SetText failed")
+			}
+			g.SetLinesWithStyle(lines, style)
+		})
+		if n != 0 {
+			t.Fatalf("SetText/SetLines allocated %g times per run, want 0", n)
+		}
+		assertClusters(t, g)
+	})
+
+	t.Run("CopyRectDoesNotClonePerCell", func(t *testing.T) {
+		src := NewGraphemeGrid(8, 2)
+		src.SetText(Point{Y: 0}, "A─界e\u0301Z")
+		dst := NewGraphemeGrid(8, 2)
+		n := testing.AllocsPerRun(20, func() {
+			dst.CopyRect(Point{}, src, src.Bounds())
+		})
+		// CopyRect allocates its temporary cell snapshot slice once, with zero per-cell string clones.
+		if n != 1 {
+			t.Fatalf("CopyRect allocated %g times per run, want 1", n)
+		}
+		assertClusters(t, dst)
+	})
+}
+
+func TestStaticAndInternedClusterInvariants(t *testing.T) {
+	// Verify every 1-byte string through singleCluster matches graphemeText + FirstGraphemeCluster.
+	for i := range 256 {
+		in := string([]byte{byte(i)})
+		gotCluster, gotWidth, _, gotOK := singleCluster(in)
+		san := graphemeText(in)
+		wantCluster, wantWidth := ansi.FirstGraphemeCluster(san, ansi.GraphemeWidth)
+		wantCluster, wantWidth = boundedGrapheme(wantCluster, wantWidth)
+		wantOK := len(wantCluster) == len(san) && wantWidth >= 1 && wantWidth <= 2
+		if gotOK != wantOK || (gotOK && (gotCluster != wantCluster || gotWidth != wantWidth)) {
+			t.Fatalf("byte %#02x: got (%q, %d, %v), want (%q, %d, %v)", i, gotCluster, gotWidth, gotOK, wantCluster, wantWidth, wantOK)
+		}
+	}
+
+	// Verify every printable ASCII pair splits at byte 1 under FirstGraphemeCluster.
+	for a := byte(' '); a <= '~'; a++ {
+		for b := byte(' '); b <= '~'; b++ {
+			pair := string([]byte{a, b})
+			c, w := ansi.FirstGraphemeCluster(pair, ansi.GraphemeWidth)
+			if c != pair[:1] || w != 1 {
+				t.Fatalf("ASCII pair %q: FirstGraphemeCluster=(%q, %d)", pair, c, w)
+			}
+		}
+	}
+
+	// Verify every rune in the static tables round-trips identically through staticCluster and singleCluster.
+	for _, rng := range [][2]rune{{' ', '~'}, {staticLatin1Lo, staticLatin1Hi}, {staticGlyphLo, staticGlyphHi}, {utf8.RuneError, utf8.RuneError}} {
+		for r := rng[0]; r <= rng[1]; r++ {
+			want := string(r)
+			got, ok := staticCluster(want)
+			if !ok || got != want {
+				t.Fatalf("rune %U: staticCluster(%q)=(%q, %v)", r, want, got, ok)
+			}
+			gotCluster, gotWidth, _, gotOK := singleCluster(want)
+			san := graphemeText(want)
+			wantCluster, wantWidth := ansi.FirstGraphemeCluster(san, ansi.GraphemeWidth)
+			wantCluster, wantWidth = boundedGrapheme(wantCluster, wantWidth)
+			wantOK := len(wantCluster) == len(san) && wantWidth >= 1 && wantWidth <= 2
+			if gotOK != wantOK || (gotOK && (gotCluster != wantCluster || gotWidth != wantWidth)) {
+				t.Fatalf("rune %U: singleCluster=(%q, %d, %v), want (%q, %d, %v)", r, gotCluster, gotWidth, gotOK, wantCluster, wantWidth, wantOK)
+			}
+		}
+	}
+
+	// Verify bounded per-grid intern table never exceeds maxInternedClusters and recovers zero-alloc steady state.
+	g := NewGraphemeGrid(8, 2)
+	for r := rune(0x4e00); r < 0x4e00+maxInternedClusters+500; r++ {
+		if !g.SetGrapheme(Point{}, string(r), CellStyle{}) {
+			t.Fatalf("SetGrapheme(%U) failed", r)
+		}
+		if len(g.intern) > maxInternedClusters {
+			t.Fatalf("intern table grew to %d > %d", len(g.intern), maxInternedClusters)
+		}
+	}
+	if !raceEnabled {
+		n := testing.AllocsPerRun(20, func() {
+			g.SetGrapheme(Point{X: 0}, "界", CellStyle{})
+			g.SetGrapheme(Point{X: 2}, "語", CellStyle{})
+			g.SetGrapheme(Point{X: 4}, "e\u0301", CellStyle{})
+		})
+		if n != 0 {
+			t.Fatalf("post-eviction steady state allocated %g times, want 0", n)
+		}
+	}
+	assertClusters(t, g)
+}
