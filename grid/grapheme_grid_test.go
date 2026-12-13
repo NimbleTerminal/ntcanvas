@@ -414,3 +414,45 @@ func TestStaticAndInternedClusterInvariants(t *testing.T) {
 	}
 	assertClusters(t, g)
 }
+
+func TestGraphemeGridRenderSingleAlloc(t *testing.T) {
+	if raceEnabled {
+		t.Skip("skipping allocation counts under race detector")
+	}
+
+	style := CellStyle{Foreground: IndexedColor(1)}
+	boxRunes := [...]string{"┌", "─", "┐", "│", "┼", "└", "┴", "┘"}
+
+	asciiGrid := NewGraphemeGrid(80, 24)
+	asciiGrid.Fill("x", style)
+
+	boxGrid := NewGraphemeGrid(80, 24)
+	for y := range 24 {
+		for x := range 80 {
+			boxGrid.SetGrapheme(Point{X: x, Y: y}, boxRunes[(x+y)&7], style)
+		}
+	}
+
+	wideGrid := NewGraphemeGrid(80, 24)
+	wideGrid.Fill("界", style)
+
+	for _, tc := range []struct {
+		name string
+		grid *GraphemeGrid
+	}{
+		{"ASCII", asciiGrid},
+		{"BoxDrawing", boxGrid},
+		{"Wide", wideGrid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out string
+			n := testing.AllocsPerRun(20, func() {
+				out = tc.grid.Render(tc.grid.Bounds())
+			})
+			if out == "" || n != 1 {
+				t.Fatalf("Render(%s) allocated %g times per run, want 1", tc.name, n)
+			}
+			assertClusters(t, tc.grid)
+		})
+	}
+}

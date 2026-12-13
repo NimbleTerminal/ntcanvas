@@ -414,6 +414,37 @@ func (g *GraphemeGrid) CopyRect(dst Point, src *GraphemeGrid, r image.Rectangle)
 	}
 }
 
+func renderGrowSize(rows [][]GraphemeCell, r image.Rectangle) int {
+	n := r.Dy() - 1
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		row := rows[y][r.Min.X:r.Max.X]
+		var prevStyle CellStyle
+		for x := 0; x < len(row); x++ {
+			c := &row[x]
+			style, textLen, width := c.Style, max(1, len(c.Text)), max(1, c.Width)
+			if c.Continuation || c.Width == 2 && x+1 >= len(row) {
+				style, textLen, width = CellStyle{}, 1, 1
+			}
+			if style != prevStyle {
+				n += 18
+				if style.Foreground != 0 {
+					n += 20
+				}
+				if style.Background != 0 {
+					n += 20
+				}
+				prevStyle = style
+			}
+			n += textLen
+			x += width - 1
+		}
+		if prevStyle != (CellStyle{}) {
+			n += 4
+		}
+	}
+	return n
+}
+
 // Render emits blanks for any cluster bisected by the requested rectangle.
 // Standalone marks that join through ZWNJ render as U+FFFD per stored column;
 // their stored text is unchanged.
@@ -423,6 +454,7 @@ func (g *GraphemeGrid) Render(r image.Rectangle) string {
 		return ""
 	}
 	var w runWriter
+	w.Grow(renderGrowSize(g.cells.Content, r))
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		if y > r.Min.Y {
 			w.WriteByte('\n')

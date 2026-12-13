@@ -32,23 +32,48 @@ func SingleColumnRune(r rune) rune {
 	return r
 }
 
+// isStandaloneCluster reports whether s is a single code point that neither
+// attaches to a preceding grapheme cluster (including after ZWNJ) nor absorbs a
+// following standalone code point under UAX #29.
+func isStandaloneCluster(s string) bool {
+	if len(s) == 1 {
+		return s[0] >= ' ' && s[0] <= '~'
+	}
+	return len(s) >= 2 && len(s) <= 3 && isStandaloneMultiByte(s)
+}
+
+func isStandaloneMultiByte(s string) bool {
+	r, n := utf8.DecodeRuneInString(s)
+	if n != len(s) {
+		return false
+	}
+	return r >= 0x00a0 && r <= 0x02ff && r != 0x00ad ||
+		r >= 0x2190 && r <= 0x28ff ||
+		r >= 0x4e00 && r <= 0x9fff ||
+		r == utf8.RuneError
+}
+
+func mergesAcrossBoundary(previous, text string) bool {
+	cluster, _ := ansi.FirstGraphemeCluster(previous+text, ansi.GraphemeWidth)
+	return len(cluster) > len(previous)
+}
+
 // NeedsGraphemeBoundary detects cells that would merge when concatenated.
 // SGR style changes alone do not establish a grapheme boundary.
 func NeedsGraphemeBoundary(previous, text string) bool {
-	if previous == "" || len(previous) == 1 && len(text) == 1 {
+	if previous == "" || isStandaloneCluster(previous) && isStandaloneCluster(text) {
 		return false
 	}
-	cluster, _ := ansi.FirstGraphemeCluster(previous+text, ansi.GraphemeWidth)
-	return len(cluster) > len(previous)
+	return mergesAcrossBoundary(previous, text)
 }
 
 // AttachesAfterBoundary identifies leading marks that absorb a cell even with
 // our ZWNJ separator. Their standalone width is not safe when concatenated.
 func AttachesAfterBoundary(text string) bool {
-	if len(text) == 1 {
+	if isStandaloneCluster(text) {
 		return false
 	}
-	return NeedsGraphemeBoundary(" \u200c", text)
+	return mergesAcrossBoundary(" \u200c", text)
 }
 
 // CopyAxis clips one axis of a rectangle copy. Unsigned distances avoid signed
