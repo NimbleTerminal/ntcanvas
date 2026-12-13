@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Eliminate steady-state per-cell allocations when writing to `GraphemeGrid`
+  without pinning caller backing strings. Printable ASCII, Latin-1 supplement,
+  `U+FFFD`, and `U+2500..U+28FF` (box drawing, block elements, geometric shapes,
+  miscellaneous symbols, dingbats, supplemental arrows, and braille) use shared
+  static strings; other clusters are cloned once into a bounded per-grid intern
+  table preserved across `Clear` and `Resize`; and `FillRect` resolves its owned
+  cluster string once per call. On an `80×24` grid:
+  - `SetGrapheme` (ASCII): `1,920 allocs/op` (`1,920 B/op`) → `0 allocs/op` (`0 B/op`)
+  - `SetGrapheme` (box drawing): `1,920 allocs/op` (`6,144 B/op`) → `0 allocs/op` (`0 B/op`)
+  - `SetGrapheme` (wide rune, 960 cells): `960 allocs/op` (`3,072 B/op`) → `0 allocs/op` (`0 B/op`)
+  - `FillRect` (`72×20` with `" "`): `1,440 allocs/op` (`1,440 B/op`) → `0 allocs/op` (`0 B/op`)
+  - `SetTextWithStyle` (`80`-column row): `80 allocs/op` (`80 B/op`) → `0 allocs/op` (`0 B/op`)
+  - `SetLines` (`24×80` rows): `1,920 allocs/op` (`1,920 B/op`) → `0 allocs/op` (`0 B/op`)
+  - `Clear` and unchanged `Resize`: `0 allocs/op` → `0 allocs/op`
+- Eliminate per-cell boundary-check allocations in `GraphemeGrid.Render` for
+  standalone non-ASCII runes and pre-size its output builder (`80×24` `Render`:
+  ASCII `11 allocs/op`, `8,440 B/op` → `1 alloc/op`, `3,072 B/op`; box drawing
+  `3,830 allocs/op`, `55,352 B/op` → `1 alloc/op`, `6,912 B/op`; wide rune
+  `1,908 allocs/op`, `27,704 B/op` → `1 alloc/op`, `4,096 B/op`).
+
 ## 0.3.0 — 2026-12-12
 
 - Update Go dependencies, including Bubble Tea v2.3.0 and booba v0.14.0.

@@ -273,6 +273,10 @@ conservative allocation-overflow check sufficient for all three cell types;
 `ntcanvasgrid.ValidateSize` checks for the larger of the two compact cells.
 Resizing to the current dimensions preserves storage without allocating or copying
 cells. `ResizeChecked` still validates the requested limits before this no-op.
+`GraphemeGrid` detaches stored cluster text from caller strings using static
+tables for common single-rune ranges and a bounded per-grid intern table kept
+across `Clear` and `Resize`, so clean steady-state writes do not allocate per
+cell or pin large source buffers.
 
 Zero limit fields default to width/height 4096 and 65536 cells. Limits apply per
 call to one grid, not total process memory or retained text/style data. Resizing
