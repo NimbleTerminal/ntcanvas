@@ -6,7 +6,7 @@ require (
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.3.0
 	charm.land/lipgloss/v2 v2.1.1
-	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/lrstanley/bubblezone/v2 v2.0.1
 	nimbleterminal.dev/booba v0.14.0
 	nimbleterminal.dev/ntcanvas v0.0.0
