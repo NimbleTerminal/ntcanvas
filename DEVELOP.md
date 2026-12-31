@@ -5,7 +5,7 @@ race tests. Python 3 is needed to serve the demo.
 Vulnerability scans and first-time tool installation require network access.
 The Taskfile installs pinned golangci-lint into the ignored `.task/bin` directory.
 
-Go 1.26.8 is the supported minimum. CI tests native and WASM builds with both
+Go 1.27 is the supported minimum. CI tests native and WASM builds with both
 1.26.8 and 1.27.5, with automatic toolchain upgrades disabled; the full tooling
 and site checks run on 1.27.5.
 

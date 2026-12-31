@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Require Go 1.27.
+- Update to Bubble Tea v2.4.2 and Lip Gloss v2.1.2. The examples also move to Booba v0.16.1.
+
 ## 0.3.1 — 2026-12-13
 
 - Eliminate steady-state per-cell allocations when writing to `GraphemeGrid`
