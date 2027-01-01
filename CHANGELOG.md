@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2027-01-01
 
 - Require Go 1.27.
 - Update to Bubble Tea v2.4.2 and Lip Gloss v2.1.2. The examples also move to Booba v0.16.1.
